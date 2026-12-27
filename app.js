@@ -6,15 +6,13 @@ function apiUrl(path) {
 }
 
 function websocketUrl(path) {
-  return `${apiUrl(path).replace(/^http/, "ws")}`;
+  return apiUrl(path).replace(/^http/, "ws");
 }
 
 function setStatus(kind, text) {
   const dot = document.querySelector("#status-dot");
   const statusText = document.querySelector("#status-text");
-  if (dot) {
-    dot.className = `status-dot ${kind || ""}`;
-  }
+  if (dot) dot.className = `status-dot ${kind || ""}`;
   if (statusText) statusText.textContent = text;
 }
 
@@ -26,7 +24,9 @@ async function api(path, options = {}) {
 }
 
 const rtcConfig = {
-  iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+  iceServers: window.CASTABLE_CONFIG?.iceServers || [
+    { urls: "stun:stun.l.google.com:19302" },
+  ],
 };
 
 function dashboard() {
@@ -38,11 +38,12 @@ function dashboard() {
   let casterToken = null;
   let mediaStream = null;
   let socket = null;
+  let ending = false;
   const peerConnections = new Map();
 
   const errorElement = document.querySelector("#error");
   function showError(message) {
-    errorElement.textContent = message || "";
+    if (errorElement) errorElement.textContent = message || "";
   }
 
   function createPeer(viewerId) {
@@ -59,59 +60,92 @@ function dashboard() {
       }
     };
     pc.onconnectionstatechange = () => {
-      if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
+      if (["failed", "closed"].includes(pc.connectionState)) {
         pc.close();
-        peerConnections.delete(viewerId);
+        if (peerConnections.get(viewerId) === pc) peerConnections.delete(viewerId);
       }
     };
     return pc;
   }
 
   function openCasterSocket() {
-    socket = new WebSocket(websocketUrl(`/api/streams/${streamId}/ws?role=caster&token=${encodeURIComponent(casterToken)}`));
-    socket.onopen = () => setStatus("active", "Live");
-    socket.onclose = () => {
-      if (streamId && endButton.hidden === false) setStatus("", "Signalling disconnected");
-    };
-    socket.onerror = () => showError("The live signalling connection encountered an error.");
-    socket.onmessage = async ({ data }) => {
-      let message;
-      try { message = JSON.parse(data); } catch { return; }
-      if (message.type === "viewer_count") {
-        document.querySelector("#viewer-count").textContent = message.count;
-      }
-      if (message.type === "stream_ended") {
-        stopLocalStream();
-      }
-      if (message.type === "offer" && typeof message.sdp === "string") {
-        try {
-          const pc = createPeer(message.from);
-          await pc.setRemoteDescription({ type: "offer", sdp: message.sdp });
-          for (const candidate of pc.pendingCandidates || []) {
-            await pc.addIceCandidate(candidate);
-          }
-          pc.pendingCandidates = [];
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          socket.send(JSON.stringify({ type: "answer", to: message.from, sdp: pc.localDescription.sdp }));
-        } catch (error) {
-          showError(`Could not connect viewer: ${error.message}`);
+    return new Promise((resolve, reject) => {
+      let welcomed = false;
+      const timeout = setTimeout(() => {
+        if (!welcomed) {
+          try { socket?.close(); } catch {}
+          reject(new Error("Timed out connecting to Castable signalling."));
         }
-      }
-      if (message.type === "ice_candidate" && message.candidate) {
-        const pc = peerConnections.get(message.from);
-        if (pc) {
-          if (pc.remoteDescription) {
-            try { await pc.addIceCandidate(message.candidate); } catch {}
-          } else {
-            pc.pendingCandidates = [...(pc.pendingCandidates || []), message.candidate];
+      }, 12_000);
+
+      socket = new WebSocket(websocketUrl(
+        `/api/streams/${streamId}/ws?role=caster&ticket=${encodeURIComponent(window.__castableTicket)}`
+      ));
+      socket.onopen = () => setStatus("", "Connecting…");
+      socket.onerror = () => {
+        showError("The live signalling connection encountered an error.");
+        if (!welcomed) {
+          clearTimeout(timeout);
+          reject(new Error("Could not connect to the Castable Worker."));
+        }
+      };
+      socket.onclose = () => {
+        if (!welcomed) {
+          clearTimeout(timeout);
+          reject(new Error("The Castable signalling connection closed before it was ready."));
+        } else if (streamId && !ending) {
+          setStatus("error", "Signalling disconnected");
+        }
+      };
+      socket.onmessage = async ({ data }) => {
+        let message;
+        try { message = JSON.parse(data); } catch { return; }
+
+        if (message.type === "welcome" && message.role === "caster") {
+          if (!welcomed) {
+            welcomed = true;
+            clearTimeout(timeout);
+            setStatus("active", "Live");
+            resolve();
           }
         }
-      }
-    };
+        if (message.type === "viewer_count") {
+          document.querySelector("#viewer-count").textContent = message.count;
+        }
+        if (message.type === "stream_ended") stopLocalStream();
+
+        if (message.type === "offer" && typeof message.sdp === "string") {
+          try {
+            const pc = createPeer(message.from);
+            await pc.setRemoteDescription({ type: "offer", sdp: message.sdp });
+            for (const candidate of pc.pendingCandidates || []) await pc.addIceCandidate(candidate);
+            pc.pendingCandidates = [];
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            if (socket?.readyState === WebSocket.OPEN) {
+              socket.send(JSON.stringify({ type: "answer", to: message.from, sdp: pc.localDescription.sdp }));
+            }
+          } catch (error) {
+            showError(`Could not connect viewer: ${error.message}`);
+          }
+        }
+        if (message.type === "ice_candidate" && message.candidate) {
+          const pc = peerConnections.get(message.from);
+          if (pc) {
+            if (pc.remoteDescription) {
+              try { await pc.addIceCandidate(message.candidate); } catch {}
+            } else {
+              pc.pendingCandidates = [...(pc.pendingCandidates || []), message.candidate];
+            }
+          }
+        }
+      };
+    });
   }
 
   async function endStream() {
+    if (ending) return;
+    ending = true;
     if (streamId && casterToken) {
       try {
         await api(`/api/streams/${streamId}/end`, {
@@ -134,6 +168,8 @@ function dashboard() {
     socket = null;
     streamId = null;
     casterToken = null;
+    window.__castableTicket = null;
+    ending = false;
     document.querySelector("#preview").srcObject = null;
     document.querySelector("#preview-empty").classList.remove("hidden");
     document.querySelector("#share-box").hidden = true;
@@ -146,6 +182,7 @@ function dashboard() {
   }
 
   startButton.addEventListener("click", async () => {
+    startButton.disabled = true;
     showError("");
     try {
       const created = await api("/api/streams", {
@@ -164,10 +201,17 @@ function dashboard() {
       preview.srcObject = mediaStream;
       document.querySelector("#preview-empty").classList.add("hidden");
       for (const track of mediaStream.getTracks()) {
-        track.addEventListener("ended", () => endStream());
+        track.addEventListener("ended", () => endStream(), { once: true });
       }
 
-      openCasterSocket();
+      // Exchange the long-lived bearer token for a short-lived, one-use WS ticket.
+      const ticket = await api(`/api/streams/${streamId}/caster-ticket`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${casterToken}` },
+      });
+      window.__castableTicket = ticket.ticket;
+      await openCasterSocket(); // Do not publish the viewer URL until signalling is ready.
+
       startButton.hidden = true;
       endButton.hidden = false;
       document.querySelector("#control-title").textContent = "You are live";
@@ -183,18 +227,24 @@ function dashboard() {
             headers: { Authorization: `Bearer ${casterToken}` },
           });
         } catch {}
-        streamId = null;
-        casterToken = null;
       }
+      stopLocalStream();
       showError(error.name === "NotAllowedError" ? "Tab sharing permission was not granted." : error.message);
+    } finally {
+      startButton.disabled = false;
     }
   });
 
   endButton.addEventListener("click", endStream);
   document.querySelector("#copy-button").addEventListener("click", async () => {
     const input = document.querySelector("#share-url");
-    await navigator.clipboard.writeText(input.value);
-    document.querySelector("#copy-button").textContent = "Copied";
+    try {
+      await navigator.clipboard.writeText(input.value);
+      document.querySelector("#copy-button").textContent = "Copied";
+    } catch {
+      input.select();
+      showError("Clipboard access was blocked. Copy the selected link manually.");
+    }
   });
 }
 
@@ -210,6 +260,7 @@ function viewer() {
   let pc = null;
   let reconnectTimer = null;
   let reconnectAttempts = 0;
+  let stopped = false;
 
   function setConnection(kind, text) {
     statusDot.className = `status-dot ${kind || ""}`;
@@ -244,10 +295,13 @@ function viewer() {
     if (!pc) createPeerConnection();
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    socket.send(JSON.stringify({ type: "offer", sdp: pc.localDescription.sdp }));
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "offer", sdp: pc.localDescription.sdp }));
+    }
   }
 
   function connect() {
+    if (stopped) return;
     if (!streamId) {
       showError("Missing stream id.");
       setConnection("error", "Invalid link");
@@ -255,7 +309,6 @@ function viewer() {
     }
     socket = new WebSocket(websocketUrl(`/api/streams/${encodeURIComponent(streamId)}/ws?role=viewer`));
     socket.onopen = async () => {
-      reconnectAttempts = 0;
       setConnection("", "Waiting for cast");
       if (pc) pc.close();
       createPeerConnection();
@@ -279,14 +332,16 @@ function viewer() {
         }
       }
       if (message.type === "stream_ended") {
+        stopped = true;
+        clearTimeout(reconnectTimer);
         setConnection("error", "Stream ended");
         placeholder.classList.remove("hidden");
-        placeholder.innerHTML = "<strong>This stream has ended.</strong>";
+        placeholder.textContent = "This stream has ended.";
         socket.close();
       }
     };
     socket.onclose = () => {
-      if (reconnectAttempts < 5) {
+      if (!stopped && reconnectAttempts < 5) {
         reconnectAttempts++;
         setConnection("", "Reconnecting…");
         reconnectTimer = setTimeout(connect, Math.min(1000 * reconnectAttempts, 5000));
@@ -294,7 +349,13 @@ function viewer() {
     };
   }
 
-  api(`/api/streams/${encodeURIComponent(streamId || "")}`)
+  if (!streamId) {
+    showError("Missing stream id.");
+    setConnection("error", "Invalid link");
+    return;
+  }
+
+  api(`/api/streams/${encodeURIComponent(streamId)}`)
     .then((status) => {
       if (!status.active) throw new Error("Stream is not active.");
       connect();
