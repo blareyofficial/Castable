@@ -12,6 +12,5 @@ tag = "v1"
 new_classes = ["StreamSession"]
 
 [vars]
-# Replace for production with your exact Pages origin, for example
-# ALLOWED_ORIGINS = "https://castable.pages.dev"
-ALLOWED_ORIGINS = "http://localhost:8788,http://127.0.0.1:8788"
+# Production Cloudflare Pages origin plus local development origins.
+ALLOWED_ORIGINS = "https://castable-94c.pages.dev,http://localhost:8788,http://127.0.0.1:8788"
