@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Watch — CASTABLE</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="index.html">CASTABLE</a>
+    <a class="nav-link" href="dashboard.html">Cast</a>
+  </header>
+  <main class="viewer-shell">
+    <div class="viewer-status">
+      <span id="connection-status" class="status-dot"></span>
+      <span id="connection-text">Connecting…</span>
+    </div>
+    <section class="viewer-stage">
+      <video id="viewer-video" autoplay playsinline></video>
+      <div id="viewer-placeholder" class="viewer-placeholder">
+        <span class="live-dot"></span>
+        <strong>Waiting for the cast</strong>
+      </div>
+    </section>
+    <p id="viewer-error" class="error" role="alert"></p>
+  </main>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

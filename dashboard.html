@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Caster dashboard — CASTABLE</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="index.html">CASTABLE</a>
+    <a class="nav-link" href="index.html">Home</a>
+  </header>
+  <main class="app-shell">
+    <section class="page-heading">
+      <p class="eyebrow">CASTER DASHBOARD</p>
+      <h1>Go live in seconds.</h1>
+    </section>
+    <div class="dashboard-grid">
+      <section class="panel preview-panel">
+        <div class="preview">
+          <video id="preview" autoplay muted playsinline></video>
+          <div id="preview-empty" class="preview-empty">
+            <span class="live-dot"></span>
+            Select a tab to preview
+          </div>
+        </div>
+      </section>
+      <aside class="panel controls">
+        <div class="status-row">
+          <span id="status-dot" class="status-dot"></span>
+          <span id="status-text">Ready</span>
+        </div>
+        <h2 id="control-title">Create a stream</h2>
+        <p id="control-description">Choose a browser tab. Castable will create a private streaming link.</p>
+        <button id="start-button" class="primary-button">Select & share tab</button>
+        <button id="end-button" class="danger-button" hidden>End stream</button>
+        <div id="share-box" class="share-box" hidden>
+          <label for="share-url">Viewer link</label>
+          <div class="copy-row">
+            <input id="share-url" readonly>
+            <button id="copy-button" type="button">Copy</button>
+          </div>
+        </div>
+        <div class="metric"><span>Live viewers</span><strong id="viewer-count">0</strong></div>
+        <p id="error" class="error" role="alert"></p>
+      </aside>
+    </div>
+  </main>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
